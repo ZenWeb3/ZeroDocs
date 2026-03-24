@@ -16,7 +16,7 @@ export async function generateReadme(params: GenerateDocsParams): Promise<string
   const apiKey = process.env.GROQ_API_KEY;
   
   if (!apiKey) {
-    throw new Error('GROQ_API_KEY is not set');
+    throw new Error('Internal server error');
   }
 
   const prompt = buildPrompt(params);
