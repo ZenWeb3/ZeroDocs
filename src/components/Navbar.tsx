@@ -36,7 +36,7 @@ export default function Navbar() {
 
         {/* Star Button */}
         <a
-          href="https://github.com"
+          href="https://github.com/zenweb3/zerodocs"
           target="_blank"
           rel="noopener noreferrer"
           className="flex items-center gap-2 px-4 py-2 bg-[#161B22] border border-dashed border-[#30363D] rounded-lg text-sm font-medium text-[#E6EDF3] transition-all duration-300 hover:border-[#58A6FF] hover:scale-105 group"

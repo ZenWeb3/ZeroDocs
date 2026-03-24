@@ -32,7 +32,7 @@ To get started with ZeroDocs, follow these steps:
 
 ```bash
 # Clone the repository
-git clone https://github.com/unknown/ZeroDocs.git
+git clone https://github.com/zenweb3/ZeroDocs.git
 
 # Navigate to directory
 cd ZeroDocs
@@ -55,8 +55,8 @@ ZeroDocs is designed to be user-friendly and easy to use. To generate a Readme d
 
 ## 🔗 Links
 
-- 📦 [GitHub Repository](https://github.com/unknown/ZeroDocs)
-- 📚 [README.md](https://github.com/unknown/ZeroDocs/blob/main/README.md)
+- 📦 [GitHub Repository](https://github.com/zenweb3/ZeroDocs)
+- 📚 [README.md](https://github.com/zenweb3/ZeroDocs/blob/main/README.md)
 
 ## 🛠️ Tech Stack
 

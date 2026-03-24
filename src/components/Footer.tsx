@@ -10,7 +10,7 @@ export default function Footer() {
 
         <div className="flex items-center gap-6">
           <Link 
-            href="https://github.com" 
+            href="https://github.com/zenweb3/zerodocs" 
             target="_blank"
             className="text-sm text-[#8B949E] hover:text-[#E6EDF3] transition-colors"
           >
