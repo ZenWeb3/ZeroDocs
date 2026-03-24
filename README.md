@@ -65,9 +65,7 @@ ZeroDocs is designed to be user-friendly and easy to use. To generate a Readme d
 | Next.js | React framework |
 | TypeScript | Type safety |
 | Lucide React | Icon library |
-| PostCSS | CSS post-processing |
-| React | Frontend framework |
-| React DOM | DOM rendering |
+| Grok | AI generator |
 
 ## 📁 Project Structure
 ```
