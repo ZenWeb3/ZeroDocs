@@ -37,6 +37,7 @@ export async function POST(request: NextRequest) {
       folderStructure: repoInfo.folderStructure,
       contributingMd: repoInfo.contributingMd,
       appReadmes: repoInfo.appReadmes,
+      owner,
     });
 
     return NextResponse.json({

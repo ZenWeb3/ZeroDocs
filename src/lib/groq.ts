@@ -1,4 +1,5 @@
 const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
+const MAX_RETRIES = 1;
 
 interface GenerateDocsParams {
   repoName: string;
@@ -12,15 +13,50 @@ interface GenerateDocsParams {
   owner?: string;
 }
 
+// Helper to sleep
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
 export async function generateReadme(params: GenerateDocsParams): Promise<string> {
   const apiKey = process.env.GROQ_API_KEY;
   
   if (!apiKey) {
-    throw new Error('Internal server error');
+    // Don't expose that API key is missing
+    console.error('GROQ_API_KEY is not configured');
+    throw new Error('Service configuration error. Please try again later.');
   }
 
   const prompt = buildPrompt(params);
+  
+  let lastError: Error | null = null;
+  
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    try {
+      const result = await makeGroqRequest(apiKey, prompt);
+      return result;
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error('Unknown error');
+      
+      // If rate limited and we have retries left, wait and retry
+      if (lastError.message.includes('Rate limit') && attempt < MAX_RETRIES) {
+        // Extract wait time or default to 5 seconds
+        const match = lastError.message.match(/in (\d+) seconds/);
+        const waitTime = match ? parseInt(match[1]) * 1000 : 5000;
+        
+        // Cap wait time at 10 seconds
+        const actualWait = Math.min(waitTime, 10000);
+        await sleep(actualWait);
+        continue;
+      }
+      
+      // Don't retry other errors
+      break;
+    }
+  }
+  
+  throw lastError || new Error('Failed to generate README. Please try again.');
+}
 
+async function makeGroqRequest(apiKey: string, prompt: string): Promise<string> {
   // Add timeout controller
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 30000); // 30s timeout
@@ -236,12 +272,44 @@ Output ONLY the README markdown. Make it look like a top 1% GitHub repo.`
     clearTimeout(timeoutId);
 
     if (!response.ok) {
-      const error = await response.text();
-      throw new Error(`Groq API error: ${error}`);
+      const errorText = await response.text();
+      
+      // Handle rate limiting with retry
+      if (response.status === 429 || errorText.includes('rate_limit_exceeded')) {
+        // Try to parse retry time from error
+        const match = errorText.match(/try again in ([\d.]+)s/i) || 
+                      errorText.match(/Please retry after ([\d.]+)/i);
+        
+        if (match) {
+          const seconds = Math.ceil(parseFloat(match[1]));
+          throw new Error(`Rate limit reached. Please try again in ${seconds} seconds.`);
+        }
+        throw new Error('Rate limit reached. Please try again in a few minutes.');
+      }
+      
+      // Handle other errors without exposing internals
+      if (response.status === 401 || response.status === 403) {
+        console.error('Groq auth error:', errorText);
+        throw new Error('Service configuration error. Please try again later.');
+      }
+      
+      if (response.status >= 500) {
+        console.error('Groq server error:', errorText);
+        throw new Error('AI service temporarily unavailable. Please try again.');
+      }
+      
+      console.error('Groq API error:', errorText);
+      throw new Error('Failed to generate README. Please try again.');
     }
 
     const data = await response.json();
-    return data.choices[0]?.message?.content || '';
+    const content = data.choices?.[0]?.message?.content;
+    
+    if (!content) {
+      throw new Error('Failed to generate README. Please try again.');
+    }
+    
+    return content;
   } catch (error) {
     clearTimeout(timeoutId);
     
@@ -249,9 +317,17 @@ Output ONLY the README markdown. Make it look like a top 1% GitHub repo.`
       if (error.name === 'AbortError') {
         throw new Error('Request timed out. Please try again.');
       }
-      throw error;
+      // Re-throw our custom errors as-is
+      if (error.message.includes('Rate limit') || 
+          error.message.includes('Please try again') ||
+          error.message.includes('temporarily unavailable')) {
+        throw error;
+      }
     }
-    throw new Error('Failed to generate README');
+    
+    // Generic fallback - don't expose internal details
+    console.error('Generate README error:', error);
+    throw new Error('Something went wrong. Please try again.');
   }
 }
 
@@ -311,6 +387,20 @@ function buildPrompt(params: GenerateDocsParams): string {
     ? [...new Set(files.filter(f => f.startsWith('packages/')).map(f => f.split('/')[1]))]
     : [];
 
+  // Detect license file
+  const hasLicense = files.some(f => 
+    f.toLowerCase() === 'license' || 
+    f.toLowerCase() === 'license.md' || 
+    f.toLowerCase() === 'license.txt'
+  );
+  const licenseType = packageJson?.license as string | undefined;
+
+  // Detect contributing file
+  const hasContributing = files.some(f => 
+    f.toLowerCase() === 'contributing.md' || 
+    f.toLowerCase() === 'contributing'
+  );
+
   let prompt = `Generate a COMPREHENSIVE and DETAILED README.md for this repository:
 
 ## Repository Info
@@ -325,6 +415,8 @@ function buildPrompt(params: GenerateDocsParams): string {
 - **Is Landing Page:** ${isLandingPage ? `YES - This is a landing/marketing site for "${packageNameFromRepo}". If the site promotes an npm/pypi package, add package install badges and commands.` : 'No'}
 - **Has Docs Route:** ${hasDocsRoute ? 'YES - The site has a /docs page route. Link to /docs in the README.' : 'No'}
 - **Has Documentation Files:** ${hasDocs ? `YES - These doc files exist: ${docsFiles.slice(0, 5).join(', ')}` : 'NO - Do NOT add a documentation section or make up docs URLs'}
+- **Has LICENSE file:** ${hasLicense ? `YES - Include License section linking to LICENSE file${licenseType ? `. License type: ${licenseType}` : ''}` : 'NO - Do NOT include a License section'}
+- **Has CONTRIBUTING file:** ${hasContributing ? 'YES - Link to CONTRIBUTING.md in Contributing section' : 'NO - Do NOT link to CONTRIBUTING.md'}
 
 ## All Files in Repository:
 ${files.join('\n')}
@@ -417,7 +509,17 @@ ${contributingMd.slice(0, 4000)}`;
 12. Be SPECIFIC - copy exact prerequisites from CONTRIBUTING.md (like Node.js 20+, Redis, PostgreSQL, etc.)
 13. For CLI tools, show REAL usage examples from the repo, not generic placeholders
 14. Keep it concise but comprehensive - no fluff, only useful info
-15. NEVER make up info - only use what's in the files provided`;
+15. NEVER make up info - only use what's in the files provided
+16. ${hasLicense ? `Include a License section with [LICENSE](LICENSE) link${licenseType ? ` - license type is ${licenseType}` : ''}` : '⚠️ NO LICENSE FILE EXISTS - Do NOT include a License section at all'}
+17. ${hasContributing ? 'Include Contributing section with [CONTRIBUTING.md](CONTRIBUTING.md) link' : 'Include a basic Contributing section with fork/PR instructions but do NOT link to CONTRIBUTING.md'}
+
+## ⚠️ URL RULES - VERY IMPORTANT:
+- ${hasLicense ? 'For LICENSE link: Use ONLY [LICENSE](LICENSE) - a relative path' : 'NO LICENSE FILE - do not mention or link to any license'}
+- ${hasContributing ? 'For CONTRIBUTING link: Use ONLY [CONTRIBUTING.md](CONTRIBUTING.md)' : 'NO CONTRIBUTING.md file - do not link to it'}
+- For git clone: Use https://github.com/${owner || 'OWNER'}/${repoName}.git
+- NEVER invent domain names or external URLs
+- All file links must be RELATIVE PATHS like (./path/to/file) or (LICENSE)
+- The only external URLs allowed are: shields.io badges, npmjs.com, pypi.org, github.com/${owner || 'OWNER'}/${repoName}`;
 
   return prompt;
 }
